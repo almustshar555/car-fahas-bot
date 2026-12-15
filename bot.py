@@ -109,10 +109,7 @@ def admin_cmds(m):
 
 @bot.message_handler(commands=['start', 'help'])
 def welcome(m):
-    global ADMIN_ID
     uid = m.from_user.id
-    if ADMIN_ID is None:
-        ADMIN_ID = uid
     parts = m.text.split()
     if len(parts) > 1 and parts[1].startswith("ref_"):
         try:
