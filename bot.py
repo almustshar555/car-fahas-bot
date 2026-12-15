@@ -20,10 +20,12 @@ def clean_text(txt): return re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").repl
 
 def ask_ai(txt):
     key = "".join(str(API_KEY or "").split())
-    u_c = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
+    u_m, u_c = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode(), base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    for m in ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]:
-        r = requests.post(u_c, headers=headers, json={"model": m, "messages": [{"role": "user", "content": PROMPT_AR + "\n\nبيانات الفحص:\n" + txt}], "max_tokens": 500}, timeout=30).json()
+    try: ids = [m["id"] for m in requests.get(u_m, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts", "embed"])]
+    except Exception: ids = ["llama-3.1-8b-instant"]
+    for m in ids[:5]:
+        r = requests.post(u_c, headers=headers, json={"model": m, "messages": [{"role": "user", "content": PROMPT_AR + "\n\nبيانات الفحص:\n" + txt}], "max_tokens": 450}, timeout=30).json()
         if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
     return "⚠️ تعذر التحليل حالياً، حاول مرة أخرى."
 
