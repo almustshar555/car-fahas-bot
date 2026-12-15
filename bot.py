@@ -44,24 +44,34 @@ def get_lang(uid, text=""):
         return 'ar'
     return 'en' if text else 'ar'
 
+def get_models(headers):
+    try:
+        m_url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode()
+        data = requests.get(m_url, headers=headers, timeout=10).json().get("data", [])
+        ids = [m["id"] for m in data if "whisper" not in m["id"] and "guard" not in m["id"] and "tts" not in m["id"]]
+        vision = [i for i in ids if "vision" in i or "scout" in i or "maverick" in i]
+        text = [i for i in ids if "70b" in i or "llama" in i or "qwen" in i] or ids
+        return (vision[0] if vision else (text[0] if text else "llama-3.1-8b-instant")), (text[0] if text else "llama-3.1-8b-instant")
+    except Exception:
+        return "meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.1-8b-instant"
+
 def ask_ai(uid, text_input="", img_bytes=None):
     lang = get_lang(uid, text_input)
     prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
     key = "".join(str(API_KEY or "").split())
-    if not key.startswith("gsk_"):
-        return f"⚠️ تنبيه: المفتاح المحفوظ في Render لا يبدأ بـ gsk_ (يبدأ بـ: {key[:6]}...)"
     url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    vis_m, txt_m = get_models(headers)
     if img_bytes:
         b64 = base64.b64encode(img_bytes).decode()
         content = [
             {"type": "text", "text": prompt + ("\n\nملاحظات: " + text_input if text_input else "")},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
         ]
-        model = "meta-llama/llama-4-scout-17b-16e-instruct"
+        model = vis_m
     else:
         content = prompt + "\n\nبيانات الفحص:\n" + text_input
-        model = "llama-3.3-70b-versatile"
+        model = txt_m
     payload = {"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 1000}
     try:
         r = requests.post(url, headers=headers, json=payload, timeout=30).json()
