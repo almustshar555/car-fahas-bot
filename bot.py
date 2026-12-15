@@ -47,17 +47,25 @@ def get_lang(uid, text=""):
 def ask_gemini(uid, text_input="", img_bytes=None):
     lang = get_lang(uid, text_input)
     prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
-    base_u = base64.b64decode("aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudD9rZXk9").decode()
-    url = base_u + str(GEMINI_KEY)
+    key = str(GEMINI_KEY).strip()
     extra = ("\n\nReport Data:\n" + text_input) if text_input else ""
     parts = [{"text": prompt + extra}]
     if img_bytes:
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_bytes).decode()}})
-    res = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=30).json()
-    try:
-        return res["candidates"][0]["content"]["parts"][0]["text"]
-    except Exception:
-        return "⚠️ تعذر تحليل التقرير حالياً، تأكد من وضوح الصورة أو النص." if lang == 'ar' else "⚠️ Could not analyze the report right now. Please ensure the image or text is clear."
+    payload = {"contents": [{"parts": parts}]}
+    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+    urls = [
+        base64.b64decode("aHR0cHM6Ly9haXBsYXRmb3JtLmdvb2dsZWFwaXMuY29tL3YxL3B1Ymxpc2hlcnMvZ29vZ2xlL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudA==").decode(),
+        base64.b64decode("aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudA==").decode()
+    ]
+    for u in urls:
+        try:
+            r = requests.post(u, headers=headers, json=payload, timeout=30).json()
+            if "candidates" in r:
+                return r["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception:
+            continue
+    return "⚠️ تعذر تحليل التقرير حالياً، تأكد من وضوح الصورة أو النص." if lang == 'ar' else "⚠️ Could not analyze the report right now. Please ensure the image or text is clear."
 
 def can_use(uid):
     if uid == ADMIN_ID or uid in PAID_USERS:
