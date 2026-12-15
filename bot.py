@@ -63,7 +63,7 @@ def ask_ai(uid, text_input="", img_bytes=None):
 
 def share_markup(uid, lang):
     ref = f"https://t.me{BOT_USER}?start=ref_{uid}"
-    st = "جرب هذا البوت الذكي، يقرأ ورقة فحص السيارة ويعطيك تكلفة الإصلاح في الورش السعودية ونصيحة التفاوض فوراً 🚗👇" if lang == 'ar' else "Try this AI bot that analyzes car inspection reports & estimates Saudi repair costs 🚗👇"
+    st = "جرب هذا البوت الذكي، يقرأ ورقة فحص السيارة ويعطيك تكلفة الإصلاح في الورش السعودية ونصيحة التفاوض فوراً" if lang == 'ar' else "Try this AI bot that analyzes car inspection reports & estimates Saudi repair costs"
     mk = InlineKeyboardMarkup()
     mk.add(InlineKeyboardButton("📤 شارك البوت واكسب فحص مجاني" if lang == 'ar' else "📤 Share & Earn Free Scan", url=f"https://t.me{ref}&text={st}"))
     return mk
@@ -79,7 +79,7 @@ def send_paywall(chat_id, uid):
     lang, ref = get_lang(uid), f"https://t.me{BOT_USER}?start=ref_{uid}"
     mk = InlineKeyboardMarkup()
     mk.add(InlineKeyboardButton(f"⭐ فتح فحص غير محدود ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Unlock Unlimited Scans ({STARS_PRICE} Stars)", callback_data="buy_stars"))
-    st = "جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية 🚗" if lang == 'ar' else "Try Smart Car Inspection AI Bot 🚗"
+    st = "جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot"
     mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite Friend for Free Scan", url=f"https://t.me{ref}&text={st}"))
     msg = (f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nافتح فحص غير محدود عبر نجوم تيليجرام، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b> فوراً:\n<code>{ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nUnlock unlimited scans via Stars, or share your link to get a <b>FREE bonus scan</b>:\n<code>{ref}</code>")
     bot.send_message(chat_id, msg, parse_mode="HTML", reply_markup=mk)
