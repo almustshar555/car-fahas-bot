@@ -18,24 +18,18 @@ PROMPT_AR = "أنت خبير فحص سيارات وميكانيكي محترف �
 
 def clean_text(txt): return re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").replace("###", "").replace("##", "")).strip()[:3500]
 
-def call_groq(messages, is_vision=False, max_tok=650):
+def call_groq(messages, is_vision=False, max_tok=500):
     key = "".join(str(API_KEY or "").split())
-    u_m, u_c = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode(), base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
+    u_c = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    try: ids = [m["id"] for m in requests.get(u_m, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts", "embed"])]
-    except Exception: ids = ["llama-3.2-11b-vision-preview", "llama-3.1-8b-instant"]
-    if is_vision:
-        vis = [i for i in ids if any(x in i for x in ["vision", "scout", "maverick", "vl", "pixtral", "4o", "gemini"])]
-        for m in (vis + [i for i in ids if i not in vis])[:6]:
-            r = requests.post(u_c, headers=headers, json={"model": m, "messages": messages, "max_tokens": max_tok}, timeout=30).json()
-            if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
-        return None
-    txt_m = ([i for i in ids if any(x in i for x in ["70b", "llama", "qwen"])] or ids)[0]
-    r = requests.post(u_c, headers=headers, json={"model": txt_m, "messages": messages, "max_tokens": max_tok}, timeout=30).json()
-    return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
+    models = ["llama-3.2-11b-vision-preview", "llama-3.2-90b-vision-preview"] if is_vision else ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]
+    for m in models:
+        r = requests.post(u_c, headers=headers, json={"model": m, "messages": messages, "max_tokens": max_tok}, timeout=30).json()
+        if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
+    return None if is_vision else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
 
 def ask_ai(txt="", img=None):
-    if img: return call_groq([{"role": "user", "content": [{"type": "text", "text": PROMPT_AR + ("\n" + txt if txt else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(img).decode()}"}}]}], True) or "⚠️ تعذر قراءة الصورة حالياً."
+    if img: return call_groq([{"role": "user", "content": [{"type": "text", "text": PROMPT_AR + ("\n" + txt if txt else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(img).decode()}"}}]}], True) or "⚠️ قراءة الصور متوقفة مؤقتاً، اكتب الأكواد نصاً وسأحللها فوراً."
     return call_groq([{"role": "user", "content": PROMPT_AR + "\n\nبيانات الفحص:\n" + txt}], False)
 
 def verify_receipt(img):
@@ -104,8 +98,7 @@ def handle_photo(m):
         w = bot.reply_to(m, "⏳ جاري التحقق من إيصال التحويل بالذكاء الاصطناعي...")
         img = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
         if "APPROVED" in verify_receipt(img).upper():
-            WAIT_RECEIPT.discard(uid); PAID_USERS.add(uid)
-            bot.edit_message_text("✅ <b>تم التحقق من الإيصال وتفعيل اشتراكك بنجاح!</b> أرسل فحوصاتك الآن بلا حدود.", m.chat.id, w.message_id, parse_mode="HTML")
+            WAIT_RECEIPT.discard(uid); PAID_USERS.add(uid); bot.edit_message_text("✅ <b>تم التحقق من الإيصال وتفعيل اشتراكك بنجاح!</b> أرسل فحوصاتك الآن بلا حدود.", m.chat.id, w.message_id, parse_mode="HTML")
             if ADMIN_ID:
                 try: bot.send_photo(ADMIN_ID, m.photo[-1].file_id, caption=f"💰 اشتراك جديد عبر urpay!\n👤 {m.from_user.first_name} | 🆔 <code>{uid}</code>\nلإلغائه: <code>/ban {uid}</code>", parse_mode="HTML")
                 except Exception: pass
@@ -126,3 +119,6 @@ def handle_text(m):
     if not can_use(uid): return send_paywall(m.chat.id, uid)
     w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار...")
     try: bot.edit_message_text(ask_ai(m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid))
+    except Exception as e: bot.edit_message_text(f"⚠️ تنبيه: {str(e)[:120]}", m.chat.id, w.message_id)
+
+bot.infinity_polling()
