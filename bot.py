@@ -1,0 +1,179 @@
+import os, time, base64, threading, telebot, requests
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
+
+BOT_TOKEN = os.environ.get('BOT_TOKEN')
+GEMINI_KEY = os.environ.get('GEMINI_KEY')
+bot = telebot.TeleBot(BOT_TOKEN)
+START_TIME = time.time()
+ADMIN_ID = None
+FREE_USES = {}
+PAID_USERS = set()
+USER_LANG = {}
+STARS_PRICE = 150
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
+
+threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), H).serve_forever(), daemon=True).start()
+
+PROMPT_AR = (
+    "أنت خبير فحص سيارات وميكانيكي محترف في السوق السعودي (السعودية). "
+    "حلل تقرير فحص السيارة أو الصورة أو كود العطل المرسل باللهجة السعودية الواضحة والمهنية. "
+    "رتب الرد في النقاط التالية بدقة:\n"
+    "1. 🔍 ملخص الأعطال المكتشفة (اشرح كل كود أو ملاحظة ببساطة).\n"
+    "2. ⚠️ درجة الخطورة (بسيطة / متوسطة / خطيرة).\n"
+    "3. 💰 التكلفة التقريبية للإصلاح في الورش السعودية (بالريال السعودي).\n"
+    "4. 🤝 القرار ونصيحة التفاوض (هل تنصح بشراء السيارة؟ وكم تطلب خصم من البائع؟)."
+)
+
+PROMPT_EN = (
+    "You are an expert car inspection specialist and mechanic in Saudi Arabia. "
+    "Analyze the car inspection report, image, or OBD fault code clearly and professionally in English. "
+    "Structure your response into these exact points:\n"
+    "1. 🔍 Detected Faults Summary (explain each code or note simply).\n"
+    "2. ⚠️ Severity Level (Minor / Moderate / Severe).\n"
+    "3. 💰 Estimated Repair Cost in Saudi Workshops (in SAR).\n"
+    "4. 🤝 Buying Verdict & Negotiation Tip (should they buy the car, and how much discount to ask for?)."
+)
+
+def get_lang(uid, text=""):
+    if uid in USER_LANG:
+        return USER_LANG[uid]
+    if text and any('\u0600' <= c <= '\u06FF' for c in text):
+        return 'ar'
+    return 'en' if text else 'ar'
+
+def ask_gemini(uid, text_input="", img_bytes=None):
+    lang = get_lang(uid, text_input)
+    prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
+    base_u = base64.b64decode("aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudD9rZXk9").decode()
+    url = base_u + str(GEMINI_KEY)
+    extra = ("\n\nReport Data:\n" + text_input) if text_input else ""
+    parts = [{"text": prompt + extra}]
+    if img_bytes:
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_bytes).decode()}})
+    res = requests.post(url, json={"contents": [{"parts": parts}]}, timeout=30).json()
+    try:
+        return res["candidates"][0]["content"]["parts"][0]["text"]
+    except Exception:
+        return "⚠️ تعذر تحليل التقرير حالياً، تأكد من وضوح الصورة أو النص." if lang == 'ar' else "⚠️ Could not analyze the report right now. Please ensure the image or text is clear."
+
+def can_use(uid):
+    if uid == ADMIN_ID or uid in PAID_USERS:
+        return True
+    count = FREE_USES.get(uid, 0)
+    if count < 1:
+        FREE_USES[uid] = count + 1
+        return True
+    return False
+
+def send_paywall(chat_id, uid):
+    lang = get_lang(uid)
+    mk = InlineKeyboardMarkup()
+    btn_txt = f"⭐ فتح فحص غير محدود ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Unlock Unlimited Scans ({STARS_PRICE} Stars)"
+    mk.add(InlineKeyboardButton(btn_txt, callback_data="buy_stars"))
+    msg = (
+        "🔒 <b>انتهت تجربتك المجانية!</b>\n\nللحصول على تقارير فحص غير محدودة وتقدير تكاليف الورش ونصائح التفاوض لأي سيارة، فعّل الباقة الآن عبر نجوم تيليجرام:"
+        if lang == 'ar' else
+        "🔒 <b>Your Free Trial Has Ended!</b>\n\nUnlock unlimited car inspection scans, Saudi workshop repair estimates, and negotiation tips via Telegram Stars:"
+    )
+    bot.send_message(chat_id, msg, parse_mode="HTML", reply_markup=mk)
+
+@bot.callback_query_handler(func=lambda c: c.data in ["lang_ar", "lang_en"])
+def set_lang_cb(c):
+    lang = 'ar' if c.data == "lang_ar" else 'en'
+    USER_LANG[c.from_user.id] = lang
+    bot.answer_callback_query(c.id, "تم اختيار العربية ✅" if lang == 'ar' else "English selected ✅")
+    send_welcome_msg(c.message.chat.id, lang)
+
+@bot.callback_query_handler(func=lambda c: c.data == "buy_stars")
+def buy_stars_cb(c):
+    lang = get_lang(c.from_user.id)
+    bot.answer_callback_query(c.id)
+    bot.send_invoice(
+        c.message.chat.id,
+        title="باقة فاحص السيارات الشاملة" if lang == 'ar' else "Unlimited Car Scan Pro",
+        description="فحص تقارير السيارات وأكواد الأعطال والصور بالذكاء الاصطناعي بدون حدود." if lang == 'ar' else "Unlimited AI car inspection report & OBD fault code scans.",
+        invoice_payload="vip_car_scan",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice("Unlimited Scans", STARS_PRICE)]
+    )
+
+@bot.pre_checkout_query_handler(func=lambda q: True)
+def checkout(q):
+    bot.answer_pre_checkout_query(q.id, ok=True)
+
+@bot.message_handler(content_types=['successful_payment'])
+def got_payment(m):
+    lang = get_lang(m.from_user.id)
+    PAID_USERS.add(m.from_user.id)
+    msg = "✅ <b>تم التفعيل بنجاح!</b>\nأرسل الآن صورة ورقة الفحص أو أكواد الأعطال وسأحللها لك فوراً." if lang == 'ar' else "✅ <b>Activated Successfully!</b>\nSend your car inspection report photo or fault codes now."
+    bot.reply_to(m, msg, parse_mode="HTML")
+
+@bot.message_handler(commands=['status'])
+def status_cmd(m):
+    global ADMIN_ID
+    if ADMIN_ID is None: ADMIN_ID = m.from_user.id
+    if m.from_user.id != ADMIN_ID: return
+    up = int(time.time() - START_TIME)
+    d, r = divmod(up, 86400); h, r = divmod(r, 3600); mn, _ = divmod(r, 60)
+    bot.reply_to(m, f"🟢 <b>حالة بوت السيارات: يعمل 24/7</b>\n⏱️ <b>مدة العمل:</b> {d} يوم، {h} ساعة، {mn} دقيقة\n👥 <b>المجربون:</b> {len(FREE_USES)} | 💎 <b>المشتركون:</b> {len(PAID_USERS)}", parse_mode="HTML")
+
+def send_welcome_msg(chat_id, lang='ar'):
+    mk = InlineKeyboardMarkup()
+    mk.row(InlineKeyboardButton("🇸🇦 العربية", callback_data="lang_ar"), InlineKeyboardButton("🇺🇸 English", callback_data="lang_en"))
+    if lang == 'ar':
+        txt = (
+            "🚗 <b>أهلاً بك في فاحص تقارير السيارات الذكي!</b>\n\n"
+            "📸 <b>أرسل صورة ورقة فحص الكمبيوتر أو الفحص الدوري</b>، أو اكتب أكواد الأعطال ونوع السيارة، وسأعطيك فوراً:\n"
+            "• شرح الأعطال باللهجة السعودية\n"
+            "• تكلفة الإصلاح التقريبية في الورش\n"
+            "• نصيحة الشراء والتفاوض مع البائع\n\n"
+            "🎁 <i>لديك فحص مجاني أول لتجربة دقة البوت!</i>"
+        )
+    else:
+        txt = (
+            "🚗 <b>Welcome to Smart Car Inspection AI!</b>\n\n"
+            "📸 <b>Send a photo of your car inspection / Fahas report</b>, or type the OBD fault codes and car model to get:\n"
+            "• Clear explanation of all detected faults\n"
+            "• Estimated repair cost in Saudi workshops (SAR)\n"
+            "• Buying verdict & price negotiation tips\n\n"
+            "🎁 <i>Your first scan is FREE!</i>"
+        )
+    bot.send_message(chat_id, txt, parse_mode="HTML", reply_markup=mk)
+
+@bot.message_handler(commands=['start', 'help'])
+def welcome(m):
+    global ADMIN_ID
+    if ADMIN_ID is None: ADMIN_ID = m.from_user.id
+    send_welcome_msg(m.chat.id, get_lang(m.from_user.id))
+
+@bot.message_handler(content_types=['photo'])
+def handle_photo(m):
+    uid = m.from_user.id
+    lang = get_lang(uid, m.caption or "")
+    if not can_use(uid): return send_paywall(m.chat.id, uid)
+    w = bot.reply_to(m, "🔍 جاري قراءة ورقة الفحص وتحليل الأعطال بالذكاء الاصطناعي..." if lang == 'ar' else "🔍 Reading inspection report & analyzing faults...")
+    try:
+        file_info = bot.get_file(m.photo[-1].file_id)
+        img_data = bot.download_file(file_info.file_path)
+        ans = ask_gemini(uid, m.caption or "", img_data)
+        bot.edit_message_text(ans, m.chat.id, w.message_id)
+    except Exception:
+        bot.edit_message_text("⚠️ حدث خطأ أثناء قراءة الصورة، تأكد أنها واضحة." if lang == 'ar' else "⚠️ Error reading image. Please ensure it is clear.", m.chat.id, w.message_id)
+
+@bot.message_handler(func=lambda m: True)
+def handle_text(m):
+    uid = m.from_user.id
+    lang = get_lang(uid, m.text)
+    if not can_use(uid): return send_paywall(m.chat.id, uid)
+    w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار في السوق السعودي..." if lang == 'ar' else "🔍 Analyzing faults & estimating Saudi workshop costs...")
+    try:
+        ans = ask_gemini(uid, m.text)
+        bot.edit_message_text(ans, m.chat.id, w.message_id)
+    except Exception:
+        bot.edit_message_text("⚠️ تعذر الاتصال بالخادم حالياً، حاول مرة أخرى." if lang == 'ar' else "⚠️ Server connection error, please try again.", m.chat.id, w.message_id)
+
+bot.infinity_polling()
