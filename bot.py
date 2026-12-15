@@ -4,10 +4,11 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 
 BOT_TOKEN, API_KEY = os.environ.get('BOT_TOKEN'), os.environ.get('GEMINI_KEY')
+PAY_INFO = "محفظة urpay (يورباي)\nالاسم: علي آل رجب\nرقم الجوال: 0502363030\nالآيبان: SA5980201711181222121010\nالمبلغ: 19 ريال"
 bot = telebot.TeleBot(BOT_TOKEN)
 BOT_USER = bot.get_me().username
-START_TIME, ADMIN_ID, STARS_PRICE = time.time(), None, 150
-FREE_USES, BONUS_USES, REFERRED_BY, PAID_USERS, USER_LANG = {}, {}, {}, set(), {}
+START_TIME, ADMIN_ID, STARS_PRICE, SAR_PRICE = time.time(), None, 150, 19
+FREE_USES, BONUS_USES, REFERRED_BY, PAID_USERS, USER_LANG, WAIT_RECEIPT = {}, {}, {}, set(), {}, set()
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
@@ -23,9 +24,7 @@ def clean_text(txt):
 def get_lang(uid, text=""):
     return USER_LANG[uid] if uid in USER_LANG else ('ar' if (not text or any('\u0600' <= c <= '\u06FF' for c in text)) else 'en')
 
-def ask_ai(uid, text_input="", img_bytes=None):
-    lang = get_lang(uid, text_input)
-    prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
+def call_groq(messages, is_vision=False, max_tok=650):
     key = "".join(str(API_KEY or "").split())
     u_models = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode()
     u_chat = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
@@ -34,17 +33,30 @@ def ask_ai(uid, text_input="", img_bytes=None):
         ids = [m["id"] for m in requests.get(u_models, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts", "embed"])]
     except Exception:
         ids = ["llama-3.2-11b-vision-preview", "llama-3.1-8b-instant"]
+    if is_vision:
+        vis = [i for i in ids if any(x in i for x in ["vision", "scout", "maverick", "vl", "pixtral", "4o", "gemini"])]
+        for m in (vis + [i for i in ids if i not in vis])[:6]:
+            r = requests.post(u_chat, headers=headers, json={"model": m, "messages": messages, "max_tokens": max_tok}, timeout=30).json()
+            if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
+        return None
+    txt_m = ([i for i in ids if any(x in i for x in ["70b", "llama", "qwen"])] or ids)[0]
+    r = requests.post(u_chat, headers=headers, json={"model": txt_m, "messages": messages, "max_tokens": max_tok}, timeout=30).json()
+    return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
+
+def ask_ai(uid, text_input="", img_bytes=None):
+    lang = get_lang(uid, text_input)
+    prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
     if img_bytes:
         b64 = base64.b64encode(img_bytes).decode()
-        content = [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
-        vis = [i for i in ids if any(x in i for x in ["vision", "vl", "pixtral", "4o", "gemini"])]
-        for m in (vis + [i for i in ids if i not in vis])[:6]:
-            r = requests.post(u_chat, headers=headers, json={"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
-            if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
-        return "⚠️ قراءة الصور غير متاحة مؤقتاً في السيرفر، اكتب الأكواد أو الملاحظات نصاً وسأحللها لك فوراً." if lang == 'ar' else "⚠️ Image scan is temporarily unavailable. Please type the fault codes or report text."
-    txt_m = ([i for i in ids if any(x in i for x in ["70b", "llama", "qwen"])] or ids)[0]
-    r = requests.post(u_chat, headers=headers, json={"model": txt_m, "messages": [{"role": "user", "content": prompt + "\n\nبيانات الفحص:\n" + text_input}], "max_tokens": 650}, timeout=30).json()
-    return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
+        res = call_groq([{"role": "user", "content": [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}], is_vision=True)
+        return res if res else ("⚠️ تعذر قراءة الصورة حالياً." if lang == 'ar' else "⚠️ Could not read image.")
+    return call_groq([{"role": "user", "content": prompt + "\n\nبيانات الفحص:\n" + text_input}], is_vision=False)
+
+def verify_receipt(img_bytes):
+    b64 = base64.b64encode(img_bytes).decode()
+    q = f"أنت مدقق إيصالات بنكية في السعودية. افحص هذه الصورة بدقة: هل هي إيصال تحويل بنكي أو urpay حقيقي وناجح يطابق المستفيد (علي آل رجب أو 0502363030 أو SA5980201711181222121010) والمبلغ ({SAR_PRICE} ريال)؟ أجب بكلمة APPROVED فقط في أول السطر إذا كان صحيحاً وناجحاً، أو REJECTED مع السبب المختصر."
+    res = call_groq([{"role": "user", "content": [{"type": "text", "text": q}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}], is_vision=True, max_tok=150)
+    return res or "REJECTED تعذر فحص الإيصال"
 
 def get_ref_url(uid): return f"{base64.b64decode('aHR0cHM6Ly90Lm1lLw==').decode()}{BOT_USER}?start=ref_{uid}"
 
@@ -63,9 +75,18 @@ def can_use(uid):
 def send_paywall(chat_id, uid):
     lang, raw_ref = get_lang(uid), get_ref_url(uid)
     mk = InlineKeyboardMarkup()
-    mk.add(InlineKeyboardButton(f"⭐ فتح فحص غير محدود ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Unlock Unlimited Scans ({STARS_PRICE} Stars)", callback_data="buy_stars"))
+    mk.add(InlineKeyboardButton(f"💳 تحويل urpay / بنكي ({SAR_PRICE} ريال)" if lang == 'ar' else f"💳 urpay / Bank Transfer ({SAR_PRICE} SAR)", callback_data="pay_bank"))
+    mk.add(InlineKeyboardButton(f"⭐ نجوم تيليجرام ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Telegram Stars ({STARS_PRICE} Stars)", callback_data="buy_stars"))
     mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite Friend for Free Scan", url=f"{base64.b64decode('aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9').decode()}{quote(raw_ref, safe='')}&text={quote('فاحص السيارات الذكي', safe='')}"))
-    bot.send_message(chat_id, f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nافتح فحص غير محدود عبر نجوم تيليجرام، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b>:\n<code>{raw_ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nUnlock unlimited scans via Stars or share your link for a <b>FREE scan</b>:\n<code>{raw_ref}</code>", parse_mode="HTML", reply_markup=mk)
+    bot.send_message(chat_id, f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nاختر طريقة تفعيل الباقة الشاملة (فحص غير محدود)، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b>:\n<code>{raw_ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nChoose a payment method to unlock unlimited scans, or share your link for a <b>FREE scan</b>:\n<code>{raw_ref}</code>", parse_mode="HTML", reply_markup=mk)
+
+@bot.callback_query_handler(func=lambda c: c.data == "pay_bank")
+def pay_bank_cb(c):
+    uid, lang = c.from_user.id, get_lang(c.from_user.id)
+    WAIT_RECEIPT.add(uid)
+    bot.answer_callback_query(c.id)
+    msg = (f"💳 <b>التفعيل عبر التحويل البنكي / urpay</b>\n\n🏦 <b>بيانات التحويل (اضغط للنسخ):</b>\n<code>{PAY_INFO}</code>\n\n📸 <b>بعد التحويل، أرسل صورة الإيصال هنا مباشرة</b> وسيتم التحقق منه وتفعيل اشتراكك تلقائياً خلال ثوانٍ!" if lang == 'ar' else f"💳 <b>urpay / Bank Transfer</b>\n\n🏦 <b>Details (tap to copy):</b>\n<code>{PAY_INFO}</code>\n\n📸 <b>Send the transfer receipt photo here</b> for instant automatic activation!")
+    bot.send_message(c.message.chat.id, msg, parse_mode="HTML")
 
 @bot.callback_query_handler(func=lambda c: c.data in ["lang_ar", "lang_en"])
 def set_lang_cb(c):
@@ -87,53 +108,24 @@ def got_payment(m):
     PAID_USERS.add(m.from_user.id)
     bot.reply_to(m, "✅ <b>تم التفعيل بنجاح!</b> أرسل ورقة الفحص أو كود العطل الآن." if get_lang(m.from_user.id) == 'ar' else "✅ <b>Activated!</b> Send your report now.", parse_mode="HTML")
 
-@bot.message_handler(commands=['status'])
-def status_cmd(m):
+@bot.message_handler(commands=['status', 'vip', 'ban'])
+def admin_cmds(m):
     global ADMIN_ID
     if ADMIN_ID is None: ADMIN_ID = m.from_user.id
     if m.from_user.id != ADMIN_ID: return
+    parts = m.text.split()
+    if parts[0] == '/vip' and len(parts) > 1:
+        tid = int(parts[1]); PAID_USERS.add(tid)
+        bot.reply_to(m, f"✅ تم تفعيل VIP للمستخدم <code>{tid}</code>", parse_mode="HTML")
+        try: bot.send_message(tid, "🎉 <b>تم تفعيل اشتراكك بنجاح من قِبل الإدارة!</b> أرسل فحوصاتك الآن بلا حدود.", parse_mode="HTML")
+        except Exception: pass
+        return
+    if parts[0] == '/ban' and len(parts) > 1:
+        tid = int(parts[1]); PAID_USERS.discard(tid)
+        bot.reply_to(m, f"🚫 تم إلغاء اشتراك المستخدم <code>{tid}</code>", parse_mode="HTML"); return
     d, r = divmod(int(time.time() - START_TIME), 86400); h, r = divmod(r, 3600); mn, _ = divmod(r, 60)
-    bot.reply_to(m, f"🟢 <b>حالة البوت: يعمل 24/7</b>\n⏱️ {d} يوم، {h} ساعة، {mn} دقيقة\n👥 المستخدمون: {len(FREE_USES)} | 💎 المشتركون: {len(PAID_USERS)}", parse_mode="HTML")
+    bot.reply_to(m, f"🟢 <b>حالة البوت: يعمل 24/7</b>\n⏱️ {d} يوم، {h} ساعة، {mn} دقيقة\n👥 المستخدمون: {len(FREE_USES)} | 💎 المشتركون: {len(PAID_USERS)}\n\n🛠️ أوامر المدير:\n<code>/vip ID</code> للتفعيل\n<code>/ban ID</code> للإلغاء", parse_mode="HTML")
 
 def send_welcome_msg(chat_id, lang='ar'):
     mk = InlineKeyboardMarkup()
     mk.row(InlineKeyboardButton("🇸🇦 العربية", callback_data="lang_ar"), InlineKeyboardButton("🇺🇸 English", callback_data="lang_en"))
-    bot.send_message(chat_id, "🚗 <b>أهلاً بك في فاحص تقارير السيارات الذكي!</b>\n\n📸 <b>أرسل صورة ورقة فحص الكمبيوتر أو الفحص الدوري</b>، أو اكتب أكواد الأعطال ونوع السيارة، وسأعطيك فوراً:\n• شرح الأعطال باللهجة السعودية\n• تكلفة الإصلاح التقريبية في الورش\n• نصيحة الشراء والتفاوض مع البائع\n\n🎁 <i>لديك فحص مجاني أول لتجربة دقة البوت!</i>" if lang == 'ar' else "🚗 <b>Welcome to Smart Car Inspection AI!</b>\n\n📸 <b>Send a photo of your car inspection / Fahas report</b>, or type OBD codes & car model for:\n• Clear fault explanation\n• Estimated repair cost in Saudi workshops (SAR)\n• Buying verdict & negotiation tips\n\n🎁 <i>Your first scan is FREE!</i>", parse_mode="HTML", reply_markup=mk)
-
-@bot.message_handler(commands=['start', 'help'])
-def welcome(m):
-    global ADMIN_ID
-    uid = m.from_user.id
-    if ADMIN_ID is None: ADMIN_ID = uid
-    parts = m.text.split()
-    if len(parts) > 1 and parts[1].startswith("ref_"):
-        try:
-            ref_id = int(parts[1].replace("ref_", ""))
-            if ref_id != uid and uid not in REFERRED_BY:
-                REFERRED_BY[uid], BONUS_USES[ref_id] = ref_id, BONUS_USES.get(ref_id, 0) + 1
-                bot.send_message(ref_id, "🎉 <b>مبروك!</b> انضم صديق عبر رابط دعوتك وحصلت على <b>فحص مجاني إضافي</b>!", parse_mode="HTML")
-        except Exception: pass
-    send_welcome_msg(m.chat.id, get_lang(uid))
-
-@bot.message_handler(content_types=['photo'])
-def handle_photo(m):
-    uid, lang = m.from_user.id, get_lang(m.from_user.id, m.caption or "")
-    if not can_use(uid): return send_paywall(m.chat.id, uid)
-    w = bot.reply_to(m, "🔍 جاري قراءة ورقة الفحص وتحليل الأعطال..." if lang == 'ar' else "🔍 Analyzing report photo...")
-    try:
-        img = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
-        bot.edit_message_text(ask_ai(uid, m.caption or "", img), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
-    except Exception as e:
-        bot.edit_message_text(f"⚠️ تعذر قراءة الصورة: {str(e)[:120]}", m.chat.id, w.message_id)
-
-@bot.message_handler(func=lambda m: True)
-def handle_text(m):
-    uid, lang = m.from_user.id, get_lang(m.from_user.id, m.text)
-    if not can_use(uid): return send_paywall(m.chat.id, uid)
-    w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار..." if lang == 'ar' else "🔍 Analyzing faults & repair costs...")
-    try:
-        bot.edit_message_text(ask_ai(uid, m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
-    except Exception as e:
-        bot.edit_message_text(f"⚠️ تنبيه: {str(e)[:120]}", m.chat.id, w.message_id)
-
-bot.infinity_polling()
