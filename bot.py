@@ -1,13 +1,16 @@
-import os, time, base64, threading, telebot, requests
+import os, re, time, base64, threading, telebot, requests
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
 API_KEY = os.environ.get('GEMINI_KEY')
 bot = telebot.TeleBot(BOT_TOKEN)
+BOT_USER = bot.get_me().username
 START_TIME = time.time()
 ADMIN_ID = None
 FREE_USES = {}
+BONUS_USES = {}
+REFERRED_BY = {}
 PAID_USERS = set()
 USER_LANG = {}
 STARS_PRICE = 150
@@ -20,6 +23,7 @@ threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT"
 PROMPT_AR = (
     "أنت خبير فحص سيارات وميكانيكي محترف في السوق السعودي (السعودية). "
     "حلل تقرير فحص السيارة أو الصورة أو كود العطل المرسل باللهجة السعودية الواضحة والمهنية. "
+    "لا تستخدم علامات النجوم ** إطلاقاً في ردك، واستخدم الإيموجي والشرطات لتنسيق النقاط. "
     "رتب الرد في النقاط التالية بدقة:\n"
     "1. 🔍 ملخص الأعطال المكتشفة (اشرح كل كود أو ملاحظة ببساطة).\n"
     "2. ⚠️ درجة الخطورة (بسيطة / متوسطة / خطيرة).\n"
@@ -30,12 +34,17 @@ PROMPT_AR = (
 PROMPT_EN = (
     "You are an expert car inspection specialist and mechanic in Saudi Arabia. "
     "Analyze the car inspection report, image, or OBD fault code clearly and professionally in English. "
+    "Do NOT use asterisks ** anywhere in your response. "
     "Structure your response into these exact points:\n"
     "1. 🔍 Detected Faults Summary (explain each code or note simply).\n"
     "2. ⚠️ Severity Level (Minor / Moderate / Severe).\n"
     "3. 💰 Estimated Repair Cost in Saudi Workshops (in SAR).\n"
     "4. 🤝 Buying Verdict & Negotiation Tip (should they buy the car, and how much discount to ask for?)."
 )
+
+def clean_text(txt):
+    txt = txt.replace("**", "").replace("###", "").replace("##", "")
+    return re.sub(r'\n{3,}', '\n\n', txt).strip()
 
 def get_lang(uid, text=""):
     if uid in USER_LANG:
@@ -76,29 +85,40 @@ def ask_ai(uid, text_input="", img_bytes=None):
     try:
         r = requests.post(url, headers=headers, json=payload, timeout=30).json()
         if "choices" in r:
-            return r["choices"][0]["message"]["content"]
+            return clean_text(r["choices"][0]["message"]["content"])
         return f"⚠️ خطأ من الخادم: {r.get('error', {}).get('message', str(r))}"
     except Exception as e:
         return f"⚠️ تعذر الاتصال: {str(e)}"
 
+def share_markup(uid, lang):
+    ref_link = f"https://t.me{BOT_USER}?start=ref_{uid}"
+    share_txt = "جرب هذا البوت الذكي، يقرأ ورقة فحص السيارة ويعطيك تكلفة الإصلاح في الورش السعودية ونصيحة التفاوض فوراً 🚗👇" if lang == 'ar' else "Try this smart AI bot that analyzes car inspection reports & estimates Saudi workshop repair costs 🚗👇"
+    mk = InlineKeyboardMarkup()
+    mk.add(InlineKeyboardButton("📤 شارك البوت واكسب فحص مجاني" if lang == 'ar' else "📤 Share & Earn Free Scan", url=f"https://t.me{ref_link}&text={share_txt}"))
+    return mk
+
 def can_use(uid):
     if uid == ADMIN_ID or uid in PAID_USERS:
         return True
-    count = FREE_USES.get(uid, 0)
-    if count < 1:
-        FREE_USES[uid] = count + 1
+    allowed = 1 + BONUS_USES.get(uid, 0)
+    used = FREE_USES.get(uid, 0)
+    if used < allowed:
+        FREE_USES[uid] = used + 1
         return True
     return False
 
 def send_paywall(chat_id, uid):
     lang = get_lang(uid)
+    ref_link = f"https://t.me{BOT_USER}?start=ref_{uid}"
     mk = InlineKeyboardMarkup()
     btn_txt = f"⭐ فتح فحص غير محدود ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Unlock Unlimited Scans ({STARS_PRICE} Stars)"
     mk.add(InlineKeyboardButton(btn_txt, callback_data="buy_stars"))
+    share_txt = "جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية 🚗" if lang == 'ar' else "Try Smart Car Inspection AI Bot 🚗"
+    mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite a Friend for a Free Scan", url=f"https://t.me{ref_link}&text={share_txt}"))
     msg = (
-        "🔒 <b>انتهت تجربتك المجانية!</b>\n\nللحصول على تقارير فحص غير محدودة وتقدير تكاليف الورش ونصائح التفاوض لأي سيارة، فعّل الباقة الآن عبر نجوم تيليجرام:"
+        f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nيمكنك فتح فحص غير محدود الآن عبر نجوم تيليجرام، أو مشاركة رابطك الخاص مع صديق للحصول على <b>فحص مجاني إضافي</b> فوراً:\n<code>{ref_link}</code>"
         if lang == 'ar' else
-        "🔒 <b>Your Free Trial Has Ended!</b>\n\nUnlock unlimited car inspection scans, Saudi workshop repair estimates, and negotiation tips via Telegram Stars:"
+        f"🔒 <b>You're Out of Free Scans!</b>\n\nUnlock unlimited scans via Telegram Stars, or share your invite link to get a <b>FREE bonus scan</b>:\n<code>{ref_link}</code>"
     )
     bot.send_message(chat_id, msg, parse_mode="HTML", reply_markup=mk)
 
@@ -107,7 +127,7 @@ def set_lang_cb(c):
     lang = 'ar' if c.data == "lang_ar" else 'en'
     USER_LANG[c.from_user.id] = lang
     bot.answer_callback_query(c.id, "تم اختيار العربية ✅" if lang == 'ar' else "English selected ✅")
-    send_welcome_msg(c.message.chat.id, lang)
+    send_welcome_msg(c.message.chat.id, c.from_user.id, lang)
 
 @bot.callback_query_handler(func=lambda c: c.data == "buy_stars")
 def buy_stars_cb(c):
@@ -141,9 +161,9 @@ def status_cmd(m):
     if m.from_user.id != ADMIN_ID: return
     up = int(time.time() - START_TIME)
     d, r = divmod(up, 86400); h, r = divmod(r, 3600); mn, _ = divmod(r, 60)
-    bot.reply_to(m, f"🟢 <b>حالة بوت السيارات: يعمل 24/7</b>\n⏱️ <b>مدة العمل:</b> {d} يوم، {h} ساعة، {mn} دقيقة\n👥 <b>المجربون:</b> {len(FREE_USES)} | 💎 <b>المشتركون:</b> {len(PAID_USERS)}", parse_mode="HTML")
+    bot.reply_to(m, f"🟢 <b>حالة بوت السيارات: يعمل 24/7</b>\n⏱️ <b>مدة العمل:</b> {d} يوم، {h} ساعة، {mn} دقيقة\n👥 <b>المستخدمون:</b> {len(FREE_USES)} | 💎 <b>المشتركون:</b> {len(PAID_USERS)}", parse_mode="HTML")
 
-def send_welcome_msg(chat_id, lang='ar'):
+def send_welcome_msg(chat_id, uid, lang='ar'):
     mk = InlineKeyboardMarkup()
     mk.row(InlineKeyboardButton("🇸🇦 العربية", callback_data="lang_ar"), InlineKeyboardButton("🇺🇸 English", callback_data="lang_en"))
     if lang == 'ar':
@@ -169,33 +189,13 @@ def send_welcome_msg(chat_id, lang='ar'):
 @bot.message_handler(commands=['start', 'help'])
 def welcome(m):
     global ADMIN_ID
-    if ADMIN_ID is None: ADMIN_ID = m.from_user.id
-    send_welcome_msg(m.chat.id, get_lang(m.from_user.id))
-
-@bot.message_handler(content_types=['photo'])
-def handle_photo(m):
     uid = m.from_user.id
-    lang = get_lang(uid, m.caption or "")
-    if not can_use(uid): return send_paywall(m.chat.id, uid)
-    w = bot.reply_to(m, "🔍 جاري قراءة ورقة الفحص وتحليل الأعطال بالذكاء الاصطناعي..." if lang == 'ar' else "🔍 Reading inspection report & analyzing faults...")
-    try:
-        file_info = bot.get_file(m.photo[-1].file_id)
-        img_data = bot.download_file(file_info.file_path)
-        ans = ask_ai(uid, m.caption or "", img_data)
-        bot.edit_message_text(ans, m.chat.id, w.message_id)
-    except Exception:
-        bot.edit_message_text("⚠️ حدث خطأ أثناء قراءة الصورة، تأكد أنها واضحة." if lang == 'ar' else "⚠️ Error reading image. Please ensure it is clear.", m.chat.id, w.message_id)
-
-@bot.message_handler(func=lambda m: True)
-def handle_text(m):
-    uid = m.from_user.id
-    lang = get_lang(uid, m.text)
-    if not can_use(uid): return send_paywall(m.chat.id, uid)
-    w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار في السوق السعودي..." if lang == 'ar' else "🔍 Analyzing faults & estimating Saudi workshop costs...")
-    try:
-        ans = ask_ai(uid, m.text)
-        bot.edit_message_text(ans, m.chat.id, w.message_id)
-    except Exception:
-        bot.edit_message_text("⚠️ تعذر الاتصال بالخادم حالياً، حاول مرة أخرى." if lang == 'ar' else "⚠️ Server connection error, please try again.", m.chat.id, w.message_id)
-
-bot.infinity_polling()
+    if ADMIN_ID is None: ADMIN_ID = uid
+    parts = m.text.split()
+    if len(parts) > 1 and parts[1].startswith("ref_"):
+        try:
+            ref_id = int(parts[1].replace("ref_", ""))
+            if ref_id != uid and uid not in REFERRED_BY:
+                REFERRED_BY[uid] = ref_id
+                BONUS_USES[ref_id] = BONUS_USES.get(ref_id, 0) + 1
+                try:
