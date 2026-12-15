@@ -3,36 +3,25 @@ from urllib.parse import quote
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 
-BOT_TOKEN = os.environ.get('BOT_TOKEN')
-API_KEY = os.environ.get('GEMINI_KEY')
+BOT_TOKEN, API_KEY = os.environ.get('BOT_TOKEN'), os.environ.get('GEMINI_KEY')
 bot = telebot.TeleBot(BOT_TOKEN)
 BOT_USER = bot.get_me().username
-START_TIME = time.time()
-ADMIN_ID = None
+START_TIME, ADMIN_ID, STARS_PRICE = time.time(), None, 150
 FREE_USES, BONUS_USES, REFERRED_BY, PAID_USERS, USER_LANG = {}, {}, {}, set(), {}
-STARS_PRICE = 150
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
 
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), H).serve_forever(), daemon=True).start()
 
-PROMPT_AR = (
-    "أنت خبير فحص سيارات وميكانيكي محترف في السوق السعودي. حلل تقرير فحص السيارة أو الصورة أو كود العطل باختصار ووضوح باللهجة السعودية بدون استخدام علامات النجوم ** نهائياً، ورتبه في:\n"
-    "1. 🔍 ملخص الأعطال المكتشفة\n2. ⚠️ درجة الخطورة (بسيطة / متوسطة / خطيرة)\n3. 💰 التكلفة التقريبية للإصلاح في الورش السعودية (بالريال)\n4. 🤝 القرار ونصيحة التفاوض وكم تطلب خصم"
-)
-PROMPT_EN = (
-    "You are an expert car mechanic in Saudi Arabia. Analyze the car inspection report, photo, or OBD code concisely without using asterisks ** anywhere, structured into:\n"
-    "1. 🔍 Detected Faults\n2. ⚠️ Severity Level\n3. 💰 Estimated Repair Cost in Saudi Workshops (SAR)\n4. 🤝 Buying Verdict & Discount Negotiation Tip"
-)
+PROMPT_AR = "أنت خبير فحص سيارات وميكانيكي محترف في السعودية. حلل تقرير فحص السيارة أو الصورة أو كود العطل باختصار ووضوح باللهجة السعودية بدون استخدام علامات النجوم ** نهائياً، ورتبه في:\n1. 🔍 ملخص الأعطال\n2. ⚠️ درجة الخطورة\n3. 💰 تكلفة الإصلاح التقريبية في الورش السعودية (بالريال)\n4. 🤝 القرار ونصيحة التفاوض وكم تطلب خصم"
+PROMPT_EN = "You are an expert car mechanic in Saudi Arabia. Analyze the car inspection report, photo, or OBD code concisely without using asterisks ** anywhere, structured into:\n1. 🔍 Detected Faults\n2. ⚠️ Severity Level\n3. 💰 Estimated Repair Cost in Saudi Workshops (SAR)\n4. 🤝 Buying Verdict & Discount Tip"
 
 def clean_text(txt):
-    t = re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").replace("###", "").replace("##", "")).strip()
-    return t[:3800]
+    return re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").replace("###", "").replace("##", "")).strip()[:3500]
 
 def get_lang(uid, text=""):
-    if uid in USER_LANG: return USER_LANG[uid]
-    return 'ar' if (not text or any('\u0600' <= c <= '\u06FF' for c in text)) else 'en'
+    return USER_LANG[uid] if uid in USER_LANG else ('ar' if (not text or any('\u0600' <= c <= '\u06FF' for c in text)) else 'en')
 
 def get_models(headers):
     try:
@@ -53,52 +42,39 @@ def ask_ai(uid, text_input="", img_bytes=None):
     vis_m, txt_m = get_models(headers)
     if img_bytes:
         b64 = base64.b64encode(img_bytes).decode()
-        content = [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
-        model = vis_m
+        content, model = [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}], vis_m
     else:
         content, model = prompt + "\n\nبيانات الفحص:\n" + text_input, txt_m
-    try:
-        r = requests.post(url, headers=headers, json={"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 700}, timeout=30).json()
-        return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
-    except Exception as e:
-        return f"⚠️ تعذر الاتصال: {str(e)}"
+    r = requests.post(url, headers=headers, json={"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
+    return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
 
 def get_ref_url(uid):
-    base = base64.b64decode("aHR0cHM6Ly90Lm1lLw==").decode()
-    return f"{base}{BOT_USER}?start=ref_{uid}"
+    return f"{base64.b64decode('aHR0cHM6Ly90Lm1lLw==').decode()}{BOT_USER}?start=ref_{uid}"
 
 def share_markup(uid, lang):
-    ref = quote(get_ref_url(uid), safe="")
-    st = quote("جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot", safe="")
-    s_base = base64.b64decode("aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9").decode()
+    ref, st = quote(get_ref_url(uid), safe=""), quote("جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot", safe="")
     mk = InlineKeyboardMarkup()
-    mk.add(InlineKeyboardButton("📤 شارك البوت واكسب فحص مجاني" if lang == 'ar' else "📤 Share & Earn Free Scan", url=f"{s_base}{ref}&text={st}"))
+    mk.add(InlineKeyboardButton("📤 شارك البوت واكسب فحص مجاني" if lang == 'ar' else "📤 Share & Earn Free Scan", url=f"{base64.b64decode('aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9').decode()}{ref}&text={st}"))
     return mk
 
 def can_use(uid):
     if uid == ADMIN_ID or uid in PAID_USERS: return True
     if FREE_USES.get(uid, 0) < 1 + BONUS_USES.get(uid, 0):
-        FREE_USES[uid] = FREE_USES.get(uid, 0) + 1
-        return True
+        FREE_USES[uid] = FREE_USES.get(uid, 0) + 1; return True
     return False
 
 def send_paywall(chat_id, uid):
     lang, raw_ref = get_lang(uid), get_ref_url(uid)
-    ref = quote(raw_ref, safe="")
-    st = quote("جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot", safe="")
-    s_base = base64.b64decode("aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9").decode()
     mk = InlineKeyboardMarkup()
     mk.add(InlineKeyboardButton(f"⭐ فتح فحص غير محدود ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Unlock Unlimited Scans ({STARS_PRICE} Stars)", callback_data="buy_stars"))
-    mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite Friend for Free Scan", url=f"{s_base}{ref}&text={st}"))
-    msg = (f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nافتح فحص غير محدود عبر نجوم تيليجرام، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b> فوراً:\n<code>{raw_ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nUnlock unlimited scans via Stars, or share your link to get a <b>FREE bonus scan</b>:\n<code>{raw_ref}</code>")
-    bot.send_message(chat_id, msg, parse_mode="HTML", reply_markup=mk)
+    mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite Friend for Free Scan", url=f"{base64.b64decode('aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9').decode()}{quote(raw_ref, safe='')}&text={quote('فاحص السيارات الذكي', safe='')}"))
+    bot.send_message(chat_id, f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nافتح فحص غير محدود عبر نجوم تيليجرام، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b>:\n<code>{raw_ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nUnlock unlimited scans via Stars or share your link for a <b>FREE scan</b>:\n<code>{raw_ref}</code>", parse_mode="HTML", reply_markup=mk)
 
 @bot.callback_query_handler(func=lambda c: c.data in ["lang_ar", "lang_en"])
 def set_lang_cb(c):
-    lang = 'ar' if c.data == "lang_ar" else 'en'
-    USER_LANG[c.from_user.id] = lang
-    bot.answer_callback_query(c.id, "تم اختيار العربية ✅" if lang == 'ar' else "English selected ✅")
-    send_welcome_msg(c.message.chat.id, lang)
+    USER_LANG[c.from_user.id] = 'ar' if c.data == "lang_ar" else 'en'
+    bot.answer_callback_query(c.id, "✅")
+    send_welcome_msg(c.message.chat.id, USER_LANG[c.from_user.id])
 
 @bot.callback_query_handler(func=lambda c: c.data == "buy_stars")
 def buy_stars_cb(c):
@@ -125,8 +101,7 @@ def status_cmd(m):
 def send_welcome_msg(chat_id, lang='ar'):
     mk = InlineKeyboardMarkup()
     mk.row(InlineKeyboardButton("🇸🇦 العربية", callback_data="lang_ar"), InlineKeyboardButton("🇺🇸 English", callback_data="lang_en"))
-    txt = ("🚗 <b>أهلاً بك في فاحص تقارير السيارات الذكي!</b>\n\n📸 <b>أرسل صورة ورقة فحص الكمبيوتر أو الفحص الدوري</b>، أو اكتب أكواد الأعطال ونوع السيارة، وسأعطيك فوراً:\n• شرح الأعطال باللهجة السعودية\n• تكلفة الإصلاح التقريبية في الورش\n• نصيحة الشراء والتفاوض مع البائع\n\n🎁 <i>لديك فحص مجاني أول لتجربة دقة البوت!</i>" if lang == 'ar' else "🚗 <b>Welcome to Smart Car Inspection AI!</b>\n\n📸 <b>Send a photo of your car inspection / Fahas report</b>, or type OBD codes & car model for:\n• Clear fault explanation\n• Estimated repair cost in Saudi workshops (SAR)\n• Buying verdict & negotiation tips\n\n🎁 <i>Your first scan is FREE!</i>")
-    bot.send_message(chat_id, txt, parse_mode="HTML", reply_markup=mk)
+    bot.send_message(chat_id, "🚗 <b>أهلاً بك في فاحص تقارير السيارات الذكي!</b>\n\n📸 <b>أرسل صورة ورقة فحص الكمبيوتر أو الفحص الدوري</b>، أو اكتب أكواد الأعطال ونوع السيارة، وسأعطيك فوراً:\n• شرح الأعطال باللهجة السعودية\n• تكلفة الإصلاح التقريبية في الورش\n• نصيحة الشراء والتفاوض مع البائع\n\n🎁 <i>لديك فحص مجاني أول لتجربة دقة البوت!</i>" if lang == 'ar' else "🚗 <b>Welcome to Smart Car Inspection AI!</b>\n\n📸 <b>Send a photo of your car inspection / Fahas report</b>, or type OBD codes & car model for:\n• Clear fault explanation\n• Estimated repair cost in Saudi workshops (SAR)\n• Buying verdict & negotiation tips\n\n🎁 <i>Your first scan is FREE!</i>", parse_mode="HTML", reply_markup=mk)
 
 @bot.message_handler(commands=['start', 'help'])
 def welcome(m):
@@ -138,8 +113,7 @@ def welcome(m):
         try:
             ref_id = int(parts[1].replace("ref_", ""))
             if ref_id != uid and uid not in REFERRED_BY:
-                REFERRED_BY[uid] = ref_id
-                BONUS_USES[ref_id] = BONUS_USES.get(ref_id, 0) + 1
+                REFERRED_BY[uid], BONUS_USES[ref_id] = ref_id, BONUS_USES.get(ref_id, 0) + 1
                 bot.send_message(ref_id, "🎉 <b>مبروك!</b> انضم صديق عبر رابط دعوتك وحصلت على <b>فحص مجاني إضافي</b>!", parse_mode="HTML")
         except Exception: pass
     send_welcome_msg(m.chat.id, get_lang(uid))
@@ -152,8 +126,8 @@ def handle_photo(m):
     try:
         img = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
         bot.edit_message_text(ask_ai(uid, m.caption or "", img), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
-    except Exception:
-        bot.edit_message_text("⚠️ تعذر قراءة الصورة، تأكد من وضوحها." if lang == 'ar' else "⚠️ Could not read image.", m.chat.id, w.message_id)
+    except Exception as e:
+        bot.edit_message_text(f"⚠️ تعذر قراءة الصورة: {str(e)[:120]}", m.chat.id, w.message_id)
 
 @bot.message_handler(func=lambda m: True)
 def handle_text(m):
@@ -161,4 +135,8 @@ def handle_text(m):
     if not can_use(uid): return send_paywall(m.chat.id, uid)
     w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار..." if lang == 'ar' else "🔍 Analyzing faults & repair costs...")
     try:
-        ans = ask_ai(uid, m.text)
+        bot.edit_message_text(ask_ai(uid, m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
+    except Exception as e:
+        bot.edit_message_text(f"⚠️ تنبيه: {str(e)[:120]}", m.chat.id, w.message_id)
+
+bot.infinity_polling()
