@@ -49,8 +49,7 @@ def ask_ai(uid, text_input="", img_bytes=None):
             if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
             last_err = r.get('error', {}).get('message', str(r))
         return f"⚠️ تعذر قراءة الصورة حالياً: {last_err[:120]}"
-    content = prompt + "\n\nبيانات الفحص:\n" + text_input
-    r = requests.post(url, headers=headers, json={"model": txt_m, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
+    r = requests.post(url, headers=headers, json={"model": txt_m, "messages": [{"role": "user", "content": prompt + "\n\nبيانات الفحص:\n" + text_input}], "max_tokens": 650}, timeout=30).json()
     return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
 
 def get_ref_url(uid):
