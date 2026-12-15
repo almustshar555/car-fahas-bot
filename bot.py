@@ -23,37 +23,30 @@ def clean_text(txt):
 def get_lang(uid, text=""):
     return USER_LANG[uid] if uid in USER_LANG else ('ar' if (not text or any('\u0600' <= c <= '\u06FF' for c in text)) else 'en')
 
-def get_models(headers):
-    try:
-        u = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode()
-        ids = [m["id"] for m in requests.get(u, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts", "embed"])]
-        vis = [i for i in ids if any(x in i for x in ["vision", "scout", "maverick", "vl", "pixtral", "4o", "gemini"])]
-        txt = [i for i in ids if any(x in i for x in ["70b", "llama", "qwen"])] or ids
-        return (vis + [i for i in ids if i not in vis]), (txt[0] if txt else "llama-3.1-8b-instant")
-    except Exception:
-        return ["llama-3.2-90b-vision-preview", "llama-3.2-11b-vision-preview"], "llama-3.1-8b-instant"
-
 def ask_ai(uid, text_input="", img_bytes=None):
     lang = get_lang(uid, text_input)
     prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
     key = "".join(str(API_KEY or "").split())
-    url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
+    u_models = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode()
+    u_chat = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    vis_list, txt_m = get_models(headers)
+    try:
+        ids = [m["id"] for m in requests.get(u_models, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts", "embed"])]
+    except Exception:
+        ids = ["llama-3.2-11b-vision-preview", "llama-3.1-8b-instant"]
     if img_bytes:
         b64 = base64.b64encode(img_bytes).decode()
         content = [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
-        last_err = ""
-        for m in vis_list[:5]:
-            r = requests.post(url, headers=headers, json={"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
+        vis = [i for i in ids if any(x in i for x in ["vision", "vl", "pixtral", "4o", "gemini"])]
+        for m in (vis + [i for i in ids if i not in vis])[:6]:
+            r = requests.post(u_chat, headers=headers, json={"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
             if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
-            last_err = r.get('error', {}).get('message', str(r))
-        return f"⚠️ تعذر قراءة الصورة حالياً: {last_err[:120]}"
-    r = requests.post(url, headers=headers, json={"model": txt_m, "messages": [{"role": "user", "content": prompt + "\n\nبيانات الفحص:\n" + text_input}], "max_tokens": 650}, timeout=30).json()
+        return "⚠️ قراءة الصور غير متاحة مؤقتاً في السيرفر، اكتب الأكواد أو الملاحظات نصاً وسأحللها لك فوراً." if lang == 'ar' else "⚠️ Image scan is temporarily unavailable. Please type the fault codes or report text."
+    txt_m = ([i for i in ids if any(x in i for x in ["70b", "llama", "qwen"])] or ids)[0]
+    r = requests.post(u_chat, headers=headers, json={"model": txt_m, "messages": [{"role": "user", "content": prompt + "\n\nبيانات الفحص:\n" + text_input}], "max_tokens": 650}, timeout=30).json()
     return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
 
-def get_ref_url(uid):
-    return f"{base64.b64decode('aHR0cHM6Ly90Lm1lLw==').decode()}{BOT_USER}?start=ref_{uid}"
+def get_ref_url(uid): return f"{base64.b64decode('aHR0cHM6Ly90Lm1lLw==').decode()}{BOT_USER}?start=ref_{uid}"
 
 def share_markup(uid, lang):
     ref, st = quote(get_ref_url(uid), safe=""), quote("جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot", safe="")
@@ -141,3 +134,6 @@ def handle_text(m):
     try:
         bot.edit_message_text(ask_ai(uid, m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
     except Exception as e:
+        bot.edit_message_text(f"⚠️ تنبيه: {str(e)[:120]}", m.chat.id, w.message_id)
+
+bot.infinity_polling()
