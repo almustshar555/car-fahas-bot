@@ -1,4 +1,5 @@
 import os, re, time, base64, threading, telebot, requests
+from urllib.parse import quote
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 
@@ -61,11 +62,16 @@ def ask_ai(uid, text_input="", img_bytes=None):
     except Exception as e:
         return f"⚠️ تعذر الاتصال: {str(e)}"
 
+def get_ref_url(uid):
+    base = base64.b64decode("aHR0cHM6Ly90Lm1lLw==").decode()
+    return f"{base}{BOT_USER}?start=ref_{uid}"
+
 def share_markup(uid, lang):
-    ref = f"https://t.me{BOT_USER}?start=ref_{uid}"
-    st = "جرب هذا البوت الذكي، يقرأ ورقة فحص السيارة ويعطيك تكلفة الإصلاح في الورش السعودية ونصيحة التفاوض فوراً" if lang == 'ar' else "Try this AI bot that analyzes car inspection reports & estimates Saudi repair costs"
+    ref = quote(get_ref_url(uid), safe="")
+    st = quote("جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot", safe="")
+    s_base = base64.b64decode("aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9").decode()
     mk = InlineKeyboardMarkup()
-    mk.add(InlineKeyboardButton("📤 شارك البوت واكسب فحص مجاني" if lang == 'ar' else "📤 Share & Earn Free Scan", url=f"https://t.me{ref}&text={st}"))
+    mk.add(InlineKeyboardButton("📤 شارك البوت واكسب فحص مجاني" if lang == 'ar' else "📤 Share & Earn Free Scan", url=f"{s_base}{ref}&text={st}"))
     return mk
 
 def can_use(uid):
@@ -76,12 +82,14 @@ def can_use(uid):
     return False
 
 def send_paywall(chat_id, uid):
-    lang, ref = get_lang(uid), f"https://t.me{BOT_USER}?start=ref_{uid}"
+    lang, raw_ref = get_lang(uid), get_ref_url(uid)
+    ref = quote(raw_ref, safe="")
+    st = quote("جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot", safe="")
+    s_base = base64.b64decode("aHR0cHM6Ly90Lm1lL3NoYXJlL3VybD91cmw9").decode()
     mk = InlineKeyboardMarkup()
     mk.add(InlineKeyboardButton(f"⭐ فتح فحص غير محدود ({STARS_PRICE} نجمة)" if lang == 'ar' else f"⭐ Unlock Unlimited Scans ({STARS_PRICE} Stars)", callback_data="buy_stars"))
-    st = "جرب بوت فاحص تقارير السيارات الذكي باللهجة السعودية" if lang == 'ar' else "Try Smart Car Inspection AI Bot"
-    mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite Friend for Free Scan", url=f"https://t.me{ref}&text={st}"))
-    msg = (f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nافتح فحص غير محدود عبر نجوم تيليجرام، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b> فوراً:\n<code>{ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nUnlock unlimited scans via Stars, or share your link to get a <b>FREE bonus scan</b>:\n<code>{ref}</code>")
+    mk.add(InlineKeyboardButton("🎁 ادعُ صديقاً واحصل على فحص مجاني" if lang == 'ar' else "🎁 Invite Friend for Free Scan", url=f"{s_base}{ref}&text={st}"))
+    msg = (f"🔒 <b>انتهى رصيدك المجاني!</b>\n\nافتح فحص غير محدود عبر نجوم تيليجرام، أو شارك رابطك مع صديق لتحصل على <b>فحص مجاني إضافي</b> فوراً:\n<code>{raw_ref}</code>" if lang == 'ar' else f"🔒 <b>Out of Free Scans!</b>\n\nUnlock unlimited scans via Stars, or share your link to get a <b>FREE bonus scan</b>:\n<code>{raw_ref}</code>")
     bot.send_message(chat_id, msg, parse_mode="HTML", reply_markup=mk)
 
 @bot.callback_query_handler(func=lambda c: c.data in ["lang_ar", "lang_en"])
@@ -152,8 +160,3 @@ def handle_text(m):
     if not can_use(uid): return send_paywall(m.chat.id, uid)
     w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار..." if lang == 'ar' else "🔍 Analyzing faults & repair costs...")
     try:
-        bot.edit_message_text(ask_ai(uid, m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
-    except Exception:
-        bot.edit_message_text("⚠️ خطأ في الاتصال، حاول مرة أخرى." if lang == 'ar' else "⚠️ Connection error.", m.chat.id, w.message_id)
-
-bot.infinity_polling()
