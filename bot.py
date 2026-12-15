@@ -18,16 +18,17 @@ class H(BaseHTTPRequestHandler):
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), H).serve_forever(), daemon=True).start()
 
 PROMPT_AR = (
-    "أنت خبير فحص سيارات وميكانيكي محترف في السوق السعودي. حلل تقرير فحص السيارة أو الصورة أو كود العطل باللهجة السعودية الواضحة بدون استخدام علامات النجوم ** نهائياً، ورتبه في:\n"
+    "أنت خبير فحص سيارات وميكانيكي محترف في السوق السعودي. حلل تقرير فحص السيارة أو الصورة أو كود العطل باختصار ووضوح باللهجة السعودية بدون استخدام علامات النجوم ** نهائياً، ورتبه في:\n"
     "1. 🔍 ملخص الأعطال المكتشفة\n2. ⚠️ درجة الخطورة (بسيطة / متوسطة / خطيرة)\n3. 💰 التكلفة التقريبية للإصلاح في الورش السعودية (بالريال)\n4. 🤝 القرار ونصيحة التفاوض وكم تطلب خصم"
 )
 PROMPT_EN = (
-    "You are an expert car mechanic in Saudi Arabia. Analyze the car inspection report, photo, or OBD code professionally without using asterisks ** anywhere, structured into:\n"
+    "You are an expert car mechanic in Saudi Arabia. Analyze the car inspection report, photo, or OBD code concisely without using asterisks ** anywhere, structured into:\n"
     "1. 🔍 Detected Faults\n2. ⚠️ Severity Level\n3. 💰 Estimated Repair Cost in Saudi Workshops (SAR)\n4. 🤝 Buying Verdict & Discount Negotiation Tip"
 )
 
 def clean_text(txt):
-    return re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").replace("###", "").replace("##", "")).strip()
+    t = re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").replace("###", "").replace("##", "")).strip()
+    return t[:3800]
 
 def get_lang(uid, text=""):
     if uid in USER_LANG: return USER_LANG[uid]
@@ -57,7 +58,7 @@ def ask_ai(uid, text_input="", img_bytes=None):
     else:
         content, model = prompt + "\n\nبيانات الفحص:\n" + text_input, txt_m
     try:
-        r = requests.post(url, headers=headers, json={"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 1000}, timeout=30).json()
+        r = requests.post(url, headers=headers, json={"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 700}, timeout=30).json()
         return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
     except Exception as e:
         return f"⚠️ تعذر الاتصال: {str(e)}"
@@ -160,3 +161,4 @@ def handle_text(m):
     if not can_use(uid): return send_paywall(m.chat.id, uid)
     w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار..." if lang == 'ar' else "🔍 Analyzing faults & repair costs...")
     try:
+        ans = ask_ai(uid, m.text)
