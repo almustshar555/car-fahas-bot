@@ -3,7 +3,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 
 BOT_TOKEN = os.environ.get('BOT_TOKEN')
-GEMINI_KEY = os.environ.get('GEMINI_KEY')
+API_KEY = os.environ.get('GEMINI_KEY')
 bot = telebot.TeleBot(BOT_TOKEN)
 START_TIME = time.time()
 ADMIN_ID = None
@@ -44,28 +44,28 @@ def get_lang(uid, text=""):
         return 'ar'
     return 'en' if text else 'ar'
 
-def ask_gemini(uid, text_input="", img_bytes=None):
+def ask_ai(uid, text_input="", img_bytes=None):
     lang = get_lang(uid, text_input)
     prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
-    key = str(GEMINI_KEY).strip()
-    extra = ("\n\nReport Data:\n" + text_input) if text_input else ""
-    parts = [{"text": prompt + extra}]
+    key = str(API_KEY).strip()
+    url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     if img_bytes:
-        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_bytes).decode()}})
-    payload = {"contents": [{"parts": parts}]}
-    headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-    urls = [
-        base64.b64decode("aHR0cHM6Ly9haXBsYXRmb3JtLmdvb2dsZWFwaXMuY29tL3YxL3B1Ymxpc2hlcnMvZ29vZ2xlL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudA==").decode(),
-        base64.b64decode("aHR0cHM6Ly9nZW5lcmF0aXZlbGFuZ3VhZ2UuZ29vZ2xlYXBpcy5jb20vdjFiZXRhL21vZGVscy9nZW1pbmktMi41LWZsYXNoOmdlbmVyYXRlQ29udGVudA==").decode()
-    ]
-    for u in urls:
-        try:
-            r = requests.post(u, headers=headers, json=payload, timeout=30).json()
-            if "candidates" in r:
-                return r["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception:
-            continue
-    return "⚠️ تعذر تحليل التقرير حالياً، تأكد من وضوح الصورة أو النص." if lang == 'ar' else "⚠️ Could not analyze the report right now. Please ensure the image or text is clear."
+        b64 = base64.b64encode(img_bytes).decode()
+        content = [
+            {"type": "text", "text": prompt + ("\n\nملاحظات: " + text_input if text_input else "")},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
+        ]
+        model = "meta-llama/llama-4-scout-17b-16e-instruct"
+    else:
+        content = prompt + "\n\nبيانات الفحص:\n" + text_input
+        model = "llama-3.3-70b-versatile"
+    payload = {"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 1000}
+    try:
+        r = requests.post(url, headers=headers, json=payload, timeout=30).json()
+        return r["choices"][0]["message"]["content"]
+    except Exception:
+        return "⚠️ تعذر تحليل التقرير حالياً، تأكد من وضوح الصورة أو النص." if lang == 'ar' else "⚠️ Could not analyze the report right now. Please ensure the image or text is clear."
 
 def can_use(uid):
     if uid == ADMIN_ID or uid in PAID_USERS:
@@ -167,7 +167,7 @@ def handle_photo(m):
     try:
         file_info = bot.get_file(m.photo[-1].file_id)
         img_data = bot.download_file(file_info.file_path)
-        ans = ask_gemini(uid, m.caption or "", img_data)
+        ans = ask_ai(uid, m.caption or "", img_data)
         bot.edit_message_text(ans, m.chat.id, w.message_id)
     except Exception:
         bot.edit_message_text("⚠️ حدث خطأ أثناء قراءة الصورة، تأكد أنها واضحة." if lang == 'ar' else "⚠️ Error reading image. Please ensure it is clear.", m.chat.id, w.message_id)
@@ -179,7 +179,7 @@ def handle_text(m):
     if not can_use(uid): return send_paywall(m.chat.id, uid)
     w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار في السوق السعودي..." if lang == 'ar' else "🔍 Analyzing faults & estimating Saudi workshop costs...")
     try:
-        ans = ask_gemini(uid, m.text)
+        ans = ask_ai(uid, m.text)
         bot.edit_message_text(ans, m.chat.id, w.message_id)
     except Exception:
         bot.edit_message_text("⚠️ تعذر الاتصال بالخادم حالياً، حاول مرة أخرى." if lang == 'ar' else "⚠️ Server connection error, please try again.", m.chat.id, w.message_id)
