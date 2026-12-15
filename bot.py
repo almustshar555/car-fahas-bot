@@ -26,12 +26,12 @@ def get_lang(uid, text=""):
 def get_models(headers):
     try:
         u = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode()
-        ids = [m["id"] for m in requests.get(u, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts"])]
-        vis = [i for i in ids if any(x in i for x in ["vision", "scout", "maverick"])]
+        ids = [m["id"] for m in requests.get(u, headers=headers, timeout=10).json().get("data", []) if not any(x in m["id"] for x in ["whisper", "guard", "tts", "embed"])]
+        vis = [i for i in ids if any(x in i for x in ["vision", "scout", "maverick", "vl", "pixtral", "4o", "gemini"])]
         txt = [i for i in ids if any(x in i for x in ["70b", "llama", "qwen"])] or ids
-        return (vis[0] if vis else "meta-llama/llama-4-scout-17b-16e-instruct"), (txt[0] if txt else "llama-3.1-8b-instant")
+        return (vis + [i for i in ids if i not in vis]), (txt[0] if txt else "llama-3.1-8b-instant")
     except Exception:
-        return "meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.1-8b-instant"
+        return ["llama-3.2-90b-vision-preview", "llama-3.2-11b-vision-preview"], "llama-3.1-8b-instant"
 
 def ask_ai(uid, text_input="", img_bytes=None):
     lang = get_lang(uid, text_input)
@@ -39,13 +39,18 @@ def ask_ai(uid, text_input="", img_bytes=None):
     key = "".join(str(API_KEY or "").split())
     url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    vis_m, txt_m = get_models(headers)
+    vis_list, txt_m = get_models(headers)
     if img_bytes:
         b64 = base64.b64encode(img_bytes).decode()
-        content, model = [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}], vis_m
-    else:
-        content, model = prompt + "\n\nبيانات الفحص:\n" + text_input, txt_m
-    r = requests.post(url, headers=headers, json={"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
+        content = [{"type": "text", "text": prompt + ("\n" + text_input if text_input else "")}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
+        last_err = ""
+        for m in vis_list[:5]:
+            r = requests.post(url, headers=headers, json={"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
+            if "choices" in r: return clean_text(r["choices"][0]["message"]["content"])
+            last_err = r.get('error', {}).get('message', str(r))
+        return f"⚠️ تعذر قراءة الصورة حالياً: {last_err[:120]}"
+    content = prompt + "\n\nبيانات الفحص:\n" + text_input
+    r = requests.post(url, headers=headers, json={"model": txt_m, "messages": [{"role": "user", "content": content}], "max_tokens": 650}, timeout=30).json()
     return clean_text(r["choices"][0]["message"]["content"]) if "choices" in r else f"⚠️ خطأ: {r.get('error', {}).get('message', str(r))}"
 
 def get_ref_url(uid):
@@ -137,6 +142,3 @@ def handle_text(m):
     try:
         bot.edit_message_text(ask_ai(uid, m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid, lang))
     except Exception as e:
-        bot.edit_message_text(f"⚠️ تنبيه: {str(e)[:120]}", m.chat.id, w.message_id)
-
-bot.infinity_polling()
