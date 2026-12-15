@@ -47,7 +47,9 @@ def get_lang(uid, text=""):
 def ask_ai(uid, text_input="", img_bytes=None):
     lang = get_lang(uid, text_input)
     prompt = PROMPT_AR if lang == 'ar' else PROMPT_EN
-    key = str(API_KEY).strip()
+    key = "".join(str(API_KEY or "").split())
+    if not key.startswith("gsk_"):
+        return f"⚠️ تنبيه: المفتاح المحفوظ في Render لا يبدأ بـ gsk_ (يبدأ بـ: {key[:6]}...)"
     url = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     if img_bytes:
@@ -63,9 +65,11 @@ def ask_ai(uid, text_input="", img_bytes=None):
     payload = {"model": model, "messages": [{"role": "user", "content": content}], "max_tokens": 1000}
     try:
         r = requests.post(url, headers=headers, json=payload, timeout=30).json()
-        return r["choices"][0]["message"]["content"]
-    except Exception:
-        return "⚠️ تعذر تحليل التقرير حالياً، تأكد من وضوح الصورة أو النص." if lang == 'ar' else "⚠️ Could not analyze the report right now. Please ensure the image or text is clear."
+        if "choices" in r:
+            return r["choices"][0]["message"]["content"]
+        return f"⚠️ خطأ من الخادم: {r.get('error', {}).get('message', str(r))}"
+    except Exception as e:
+        return f"⚠️ تعذر الاتصال: {str(e)}"
 
 def can_use(uid):
     if uid == ADMIN_ID or uid in PAID_USERS:
