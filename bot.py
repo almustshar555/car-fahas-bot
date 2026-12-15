@@ -3,7 +3,7 @@ from urllib.parse import quote
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 
-BOT_TOKEN, API_KEY = os.environ.get('BOT_TOKEN'), os.environ.get('GEMINI_KEY')
+BOT_TOKEN, GROQ_KEY, OR_KEY = os.environ.get('BOT_TOKEN'), os.environ.get('GEMINI_KEY'), os.environ.get('OR_KEY')
 PAY_INFO = "محفظة urpay (يورباي)\nالاسم: علي آل رجب\nالجوال: 0502363030\nالآيبان: SA5980201711181222121010\nالمبلغ: 19 ريال"
 bot = telebot.TeleBot(BOT_TOKEN)
 BOT_USER = bot.get_me().username
@@ -15,13 +15,29 @@ class H(BaseHTTPRequestHandler):
 
 threading.Thread(target=lambda: HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 8080))), H).serve_forever(), daemon=True).start()
 
-PROMPT_AR = "أنت خبير فحص سيارات وميكانيكي محترف في السعودية. حلل تقرير فحص السيارة أو كود العطل باختصار باللهجة السعودية بدون نجوم **، ورتبه في:\n1. 🔍 ملخص الأعطال\n2. ⚠️ درجة الخطورة\n3. 💰 تكلفة الإصلاح في الورش السعودية (بالريال)\n4. 🤝 القرار ونصيحة التفاوض وكم تطلب خصم"
+PROMPT_AR = "أنت خبير فحص سيارات وميكانيكي محترف في السعودية. حلل تقرير فحص السيارة أو الصورة أو كود العطل باختصار باللهجة السعودية بدون نجوم **، ورتبه في:\n1. 🔍 ملخص الأعطال\n2. ⚠️ درجة الخطورة\n3. 💰 تكلفة الإصلاح في الورش السعودية (بالريال)\n4. 🤝 القرار ونصيحة التفاوض وكم تطلب خصم"
 
 def clean_text(txt):
     return re.sub(r'\n{3,}', '\n\n', txt.replace("**", "").replace("###", "").replace("##", "")).strip()[:3500]
 
-def ask_ai(txt):
-    key = "".join(str(API_KEY or "").split())
+def ask_vision(prompt_txt, img_bytes):
+    key = "".join(str(OR_KEY or "").split())
+    if not key:
+        return None
+    u_or = base64.b64decode("aHR0cHM6Ly9vcGVucm91dGVyLmFpL2FwaS92MS9jaGF0L2NvbXBsZXRpb25z").decode()
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    content = [{"type": "text", "text": prompt_txt}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(img_bytes).decode()}"}}]
+    for m in ["google/gemma-3-27b-it:free", "qwen/qwen2.5-vl-72b-instruct:free", "meta-llama/llama-3.2-11b-vision-instruct:free", "openrouter/auto"]:
+        try:
+            r = requests.post(u_or, headers=headers, json={"model": m, "messages": [{"role": "user", "content": content}], "max_tokens": 550}, timeout=35).json()
+            if "choices" in r:
+                return clean_text(r["choices"][0]["message"]["content"])
+        except Exception:
+            continue
+    return None
+
+def ask_text(txt):
+    key = "".join(str(GROQ_KEY or "").split())
     u_m = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL21vZGVscw==").decode()
     u_c = base64.b64decode("aHR0cHM6Ly9hcGkuZ3JvcS5jb20vb3BlbmFpL3YxL2NoYXQvY29tcGxldGlvbnM=").decode()
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -120,7 +136,7 @@ def welcome(m):
                 bot.send_message(ref_id, "🎉 <b>مبروك!</b> انضم صديق عبر رابط دعوتك وحصلت على <b>فحص مجاني إضافي</b>!", parse_mode="HTML")
         except Exception:
             pass
-    bot.send_message(m.chat.id, "🚗 <b>أهلاً بك في فاحص تقارير السيارات الذكي!</b>\n\n✍️ <b>اكتب أكواد الأعطال أو ملاحظات ورقة الفحص ونوع السيارة</b>، وسأعطيك فوراً:\n• شرح الأعطال باللهجة السعودية\n• تكلفة الإصلاح التقريبية في الورش\n• نصيحة الشراء والتفاوض مع البائع\n\n🎁 <i>لديك فحص مجاني أول لتجربة دقة البوت!</i>", parse_mode="HTML")
+    bot.send_message(m.chat.id, "🚗 <b>أهلاً بك في فاحص تقارير السيارات الذكي!</b>\n\n📸 <b>أرسل صورة ورقة فحص الكمبيوتر أو الفحص الدوري</b>، أو اكتب أكواد الأعطال ونوع السيارة، وسأعطيك فوراً:\n• شرح الأعطال باللهجة السعودية\n• تكلفة الإصلاح التقريبية في الورش\n• نصيحة الشراء والتفاوض مع البائع\n\n🎁 <i>لديك فحص مجاني أول لتجربة دقة البوت!</i>", parse_mode="HTML")
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(m):
@@ -135,7 +151,12 @@ def handle_photo(m):
             except Exception:
                 pass
         return
-    bot.reply_to(m, "✍️ اكتب أكواد الأعطال أو ملاحظات الفحص نصاً وسأحللها لك فوراً بالأسعار في السعودية!")
+    if not can_use(uid):
+        return send_paywall(m.chat.id, uid)
+    w = bot.reply_to(m, "🔍 جاري قراءة ورقة الفحص وتحليل الأعطال...")
+    img = bot.download_file(bot.get_file(m.photo[-1].file_id).file_path)
+    ans = ask_vision(PROMPT_AR + ("\n" + m.caption if m.caption else ""), img)
+    bot.edit_message_text(ans or "⚠️ تعذر قراءة الصورة حالياً، تأكد من وضوحها أو اكتب الأكواد نصاً.", m.chat.id, w.message_id, reply_markup=share_markup(uid))
 
 @bot.message_handler(func=lambda m: True)
 def handle_text(m):
@@ -143,6 +164,6 @@ def handle_text(m):
     if not can_use(uid):
         return send_paywall(m.chat.id, uid)
     w = bot.reply_to(m, "🔍 جاري تحليل الأعطال وتقدير الأسعار...")
-    bot.edit_message_text(ask_ai(m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid))
+    bot.edit_message_text(ask_text(m.text), m.chat.id, w.message_id, reply_markup=share_markup(uid))
 
 bot.infinity_polling()
